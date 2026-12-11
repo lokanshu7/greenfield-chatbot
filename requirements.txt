@@ -1,0 +1,10 @@
+google-genai
+streamlit
+faiss-cpu
+numpy
+python-dotenv
+pydantic
+filelock
+pytest
+requests
+pytest 
