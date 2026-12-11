@@ -1,51 +1,88 @@
 import logging
 from copy import deepcopy
 import json
+import shutil
 from datetime import datetime, timezone
 from uuid import uuid4
-from config import DATA_DIR
+
 import streamlit as st
+from filelock import FileLock
+
+from config import (
+    DATA_DIR,
+    STARTER_DATA_DIR,
+    SLOTS_PATH,
+    BOOKINGS_PATH,
+    VECTOR_INDEX_DIR
+)
+
+from rag.vector_store import build_vector_index
 
 from agent.orchestrator import generate_response
 from agent.booking_state import new_booking_state, missing_fields
 from agent.confirmation import is_confirmation
-
-import shutil
-from filelock import FileLock
-
-from config import STARTER_DATA_DIR, DATA_DIR, SLOTS_PATH, BOOKINGS_PATH
-
 
 logger = logging.getLogger(__name__)
 
 st.set_page_config(
     page_title="Miles | Greenfield Motors",
     page_icon=":material/sports_motorsports:",
-    layout="centered"
+    layout="centered",
 )
 
-def initialize_runtime_data():
+
+def prepare_runtime_data():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    with FileLock(str(SLOTS_PATH) + ".lock"):
-
+    with FileLock(str(SLOTS_PATH) + ".lock", timeout=30):
         if not SLOTS_PATH.exists():
-            shutil.copy(
-                STARTER_DATA_DIR / "slots.json",
-                SLOTS_PATH
-            )
-
+            temp = SLOTS_PATH.with_suffix(".tmp")
+            shutil.copyfile(STARTER_DATA_DIR / "slots.json", temp)
+            temp.replace(SLOTS_PATH)
         if not BOOKINGS_PATH.exists():
-            BOOKINGS_PATH.write_text(
-                json.dumps({"bookings": []}, indent=4),
-                encoding="utf-8"
-            )
+            temp = BOOKINGS_PATH.with_suffix(".tmp")
+            temp.write_text(json.dumps({"bookings": []}, indent=4), encoding="utf-8")
+            temp.replace(BOOKINGS_PATH)
 
 
-initialize_runtime_data()
+def prepare_vector_index():
+    VECTOR_INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(VECTOR_INDEX_DIR / "build.lock"), timeout=180):
+        if all((VECTOR_INDEX_DIR / name).is_file()
+               for name in ("index.faiss", "chunks.json")):
+            return True
+        
+        from rag.retriever import load_vector_index
 
-st.title(":material/sports_motorsports: Miles")
-st.caption("Your AI Service Assistant | Greenfield Motors")
+        # A failed build must not leave a partially written index behind.
+        try:
+            with st.spinner("Preparing the knowledge base..."):
+                build_vector_index()
+            if not all((VECTOR_INDEX_DIR / name).is_file()
+                       for name in ("index.faiss", "chunks.json")):
+                raise RuntimeError("Vector index build did not produce both files.")
+            load_vector_index.cache_clear()
+        except Exception:
+            for name in ("index.faiss", "chunks.json"):
+                (VECTOR_INDEX_DIR / name).unlink(missing_ok=True)
+            raise
+        return True
+
+
+try:
+    prepare_runtime_data()
+except Exception:
+    logger.exception("Could not initialize booking data")
+    st.error("Booking data could not be initialized. Check that starter_data/slots.json is in the repository and review the app logs.")
+    st.stop()
+
+try:
+    index_ready = prepare_vector_index()
+except Exception:
+    logger.exception("Knowledge index initialization failed")
+    index_ready = False
+
+if not index_ready:
+    st.warning("Knowledge retrieval is unavailable. Check the Gemini embedding configuration and quota, then reboot the app. Booking tools remain available.")
 
 WELCOME = {
     "role": "assistant",
@@ -105,8 +142,8 @@ for key in ("last_turn", "pending_retry", "editing_turn"):
     if key not in st.session_state:
         st.session_state[key] = None
 
-# st.title("🚗 Miles")
-# st.caption("Your AI Service Assistant | Greenfield Motors")
+st.title(":material/sports_motorsports: Miles")
+st.caption("Your AI Service Assistant | Greenfield Motors")
 
 with st.sidebar:
     st.header("Settings")
@@ -260,8 +297,7 @@ def process_message(prompt):
     with st.chat_message("user"):
         render_message(user_message)
 
-    with st.chat_message("assistant", avatar=":material/sports_motorsports:"
-    ):
+    with st.chat_message("assistant"):
         try:
             with st.spinner("Miles is thinking..."):
                 result = generate_response(
