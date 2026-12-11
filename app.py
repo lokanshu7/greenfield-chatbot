@@ -10,9 +10,42 @@ from agent.orchestrator import generate_response
 from agent.booking_state import new_booking_state, missing_fields
 from agent.confirmation import is_confirmation
 
+import shutil
+from filelock import FileLock
+
+from config import STARTER_DATA_DIR, DATA_DIR, SLOTS_PATH, BOOKINGS_PATH
+
+
 logger = logging.getLogger(__name__)
 
-st.set_page_config(page_title="Miles | Greenfield Motors", page_icon="🚗")
+st.set_page_config(
+    page_title="Miles | Greenfield Motors",
+    page_icon=":material/sports_motorsports:",
+    layout="centered"
+)
+
+def initialize_runtime_data():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    with FileLock(str(SLOTS_PATH) + ".lock"):
+
+        if not SLOTS_PATH.exists():
+            shutil.copy(
+                STARTER_DATA_DIR / "slots.json",
+                SLOTS_PATH
+            )
+
+        if not BOOKINGS_PATH.exists():
+            BOOKINGS_PATH.write_text(
+                json.dumps({"bookings": []}, indent=4),
+                encoding="utf-8"
+            )
+
+
+initialize_runtime_data()
+
+st.title(":material/sports_motorsports: Miles")
+st.caption("Your AI Service Assistant | Greenfield Motors")
 
 WELCOME = {
     "role": "assistant",
@@ -72,8 +105,8 @@ for key in ("last_turn", "pending_retry", "editing_turn"):
     if key not in st.session_state:
         st.session_state[key] = None
 
-st.title("🚗 Miles")
-st.caption("Your AI Service Assistant | Greenfield Motors")
+# st.title("🚗 Miles")
+# st.caption("Your AI Service Assistant | Greenfield Motors")
 
 with st.sidebar:
     st.header("Settings")
@@ -227,7 +260,8 @@ def process_message(prompt):
     with st.chat_message("user"):
         render_message(user_message)
 
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar=":material/sports_motorsports:"
+    ):
         try:
             with st.spinner("Miles is thinking..."):
                 result = generate_response(
