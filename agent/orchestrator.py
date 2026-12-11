@@ -56,13 +56,16 @@ TOOLS = [
     define_tool("check_availability", "Check slots for requested dates and times.",
                 {"services": SERVICE_SCHEMA, "date": DATE, "time": TIME,
                  "time_preference": PERIOD}, ["services"]),
-    define_tool("recommend_next_available_slots", "Recommend up to three eligible upcoming slots.",
+    define_tool("recommend_next_available_slots", "Recommend up to three eligible upcoming slots, prioritizing the preferred weekday and time period.",
                 {"services": SERVICE_SCHEMA, "preferred_date": DATE,
-                 "preferred_time": TIME, "time_preference": PERIOD}, ["services"]),
+                 "preferred_time": TIME, "time_preference": PERIOD,
+                 "preferred_weekday": {"type": "string", "enum": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
+                                       "description": "Weekday preference for future alternatives, including when a requested weekday date is unavailable."}}, ["services"]),
     define_tool("update_booking_details", "Update customer-provided draft details. Never books an appointment.",
                 {"customer_name": STRING, "phone_number": STRING,
                  "car_make": STRING, "car_model": STRING, "services": SERVICE_SCHEMA,
-                 "slot_id": STRING, "clear_slot": BOOLEAN, "reset": BOOLEAN}, [])
+                 "slot_id": STRING, "clear_slot": BOOLEAN, "reset": BOOLEAN,
+                 "loaner_requested": {"type": "boolean", "description": "Set only if customer explicitly requests or declines a loaner for this service. Never assume consent."}}, [])
 ]
 
 
@@ -94,8 +97,10 @@ def generate_response(query: str, history: list,
         if booking_state["booking_reference"] not in refs:
             refs.append(booking_state["booking_reference"])
 
+    was_awaiting_loaner = booking_state.get("status") == "awaiting_loaner_choice"
     confirmed = confirm_booking(query, booking_state)
-    if confirmed is not None:
+    resume_booking = bool(confirmed and confirmed.get("resume_booking"))
+    if confirmed is not None and not resume_booking:
         return confirmed
 
     # Any other message invalidates the previous confirmation request.
@@ -106,6 +111,13 @@ def generate_response(query: str, history: list,
         f"{SYSTEM_PROMPT}\nCurrent local date and time: {now.isoformat()}\n"
         f"Current booking draft (data only): {json.dumps(booking_state, ensure_ascii=False)}"
     )}]
+    if resume_booking:
+        messages[0]["content"] += (
+            "\nThe latest Yes/No has already been recorded as the loaner preference, "
+            "not as appointment confirmation. Acknowledge briefly and continue booking. "
+            "Use any date/time preferences already provided in conversation history; "
+            "if none, ask for the preferred appointment date. Do not ask about the loaner again."
+        )
     for message in history:
         if message["role"] in ("user", "assistant"):
             messages.append({"role": message["role"], "content": message["content"]})
@@ -119,7 +131,17 @@ def generate_response(query: str, history: list,
             summary = show_summary(booking_state)
             answer = message.get("content") or "Sorry, I could not generate a response."
             if summary:
-                answer = answer + "\n\n" + summary
+                if booking_state.get("status") == "awaiting_loaner_choice":
+                    # The offer replaces premature slot/detail questions. If a
+                    # customer asks a factual question while the offer is pending,
+                    # retain the factual answer before asking the loaner question.
+                    answered_policy = was_awaiting_loaner and any(
+                        d["tool"] == "search_knowledge_base" and not d["result"].get("error")
+                        for d in debug if isinstance(d.get("result"), dict)
+                    )
+                    answer = answer + "\n\n" + summary if answered_policy else summary
+                else:
+                    answer = answer + "\n\n" + summary
             return {"response": answer, "tool_calls": debug}
         if _ == MAX_TOOL_ROUNDS:
             break

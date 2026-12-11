@@ -17,8 +17,26 @@ def save_json(path, data):
     temp.replace(path)
 
 
+def validate_phone_number(phone):
+    """Validate Indian mobile-number format and return the 10-digit number."""
+    error = 'Please enter a valid 10-digit Indian mobile number, optionally starting with +91.'
+    if not isinstance(phone, str):
+        raise ValueError(error)
+    # Allow common formatting, but never silently discard letters or extra digits.
+    number = re.sub(r'[\s()-]', '', phone)
+    if number.startswith('+91'):
+        number = number[3:]
+    if not re.fullmatch(r'[6-9][0-9]{9}', number):
+        raise ValueError(error)
+    return number
+
+
 def normalize_phone(phone):
-    return re.sub(r'[^0-9]', '', phone)
+    # Keep existing-record comparisons compatible with previously stored numbers.
+    try:
+        return validate_phone_number(phone)
+    except ValueError:
+        return re.sub(r'[^0-9]', '', phone)
 
 
 def is_active(booking):
@@ -57,9 +75,15 @@ def effective_availability(slot, bookings):
     return slot['available']
 
 
+def qualifies_for_loaner(services):
+    """Duration eligibility only; availability and licence are not verified."""
+    return bool(services) and get_service_details(services)['total_duration'] > 120
+
+
 def book_appointment(customer_name, phone_number, car_make, car_model,
                      services, slot_id, *, replace_reference=None,
-                     expected_fee=None, owned_references=(), expected_existing=None):
+                     expected_fee=None, owned_references=(), expected_existing=None,
+                     loaner_requested=False):
     with FileLock(str(SLOTS_PATH) + '.lock'):
         slots_data = json.loads(SLOTS_PATH.read_text(encoding='utf-8'))
         bookings_data = json.loads(BOOKINGS_PATH.read_text(encoding='utf-8'))
@@ -68,9 +92,12 @@ def book_appointment(customer_name, phone_number, car_make, car_model,
         if not all(isinstance(v, str) and v.strip() for v in
                    (customer_name, phone_number, car_make, car_model)):
             raise ValueError('Missing customer details.')
-        if not re.fullmatch(r'\+?\d{7,15}', phone_number):
-            raise ValueError('Invalid phone number.')
+        phone_number = validate_phone_number(phone_number)
         details = get_service_details(services)
+        if type(loaner_requested) is not bool:
+            raise ValueError('Choose whether to request a loaner car.')
+        if loaner_requested and not qualifies_for_loaner(services):
+            raise ValueError('Free loaner cars require a service duration over two hours.')
         existing = [b for b in bookings if is_active(b)
                     and b['booking_reference'] in owned_references
                     and normalize_phone(b['phone_number']) == normalize_phone(phone_number)
@@ -92,7 +119,8 @@ def book_appointment(customer_name, phone_number, car_make, car_model,
         booking = dict(booking_reference=reference, customer_name=customer_name,
                        phone_number=phone_number, car_make=car_make, car_model=car_model,
                        services=services, slot_id=slot_id, date=slot['date'],
-                       time=slot['time'], status='confirmed', **details)
+                       time=slot['time'], status='confirmed',
+                       loaner_requested=loaner_requested, **details)
         if old is not None:
             old.update(status='cancelled', cancelled_at=now.isoformat(),
                        cancellation_fee=expected_fee, replaced_by=reference)

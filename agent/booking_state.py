@@ -1,8 +1,8 @@
-import re
 from copy import deepcopy
 
 from services.availability_service import get_available_slots
 from services.business_rules import get_service_details
+from services.booking_service import qualifies_for_loaner, validate_phone_number
 
 REQUIRED_FIELDS = ('services', 'slot_id', 'customer_name', 'phone_number',
                    'car_make', 'car_model')
@@ -19,11 +19,19 @@ def new_booking_state():
         'services': [],
         'slot_id': None,
         'selected_slot': None,
+        'loaner_requested': None,
     }
 
 
 def missing_fields(state):
-    return [field for field in REQUIRED_FIELDS if not state.get(field)]
+    missing = [field for field in REQUIRED_FIELDS if not state.get(field)]
+    # An older in-progress session may contain an invalid phone number.
+    if 'phone_number' not in missing:
+        try:
+            validate_phone_number(state['phone_number'])
+        except ValueError:
+            missing.append('phone_number')
+    return missing
 
 
 def update_booking_details(state, **changes):
@@ -41,19 +49,32 @@ def update_booking_details(state, **changes):
     for field in ('customer_name', 'phone_number', 'car_make', 'car_model'):
         if field not in changes:
             continue
-        value = changes[field].strip()
-        if not value:
-            raise ValueError(f'{field} cannot be empty.')
         if field == 'phone_number':
-            value = re.sub(r'[\s()-]', '', value)
-            if not re.fullmatch(r'\+?\d{7,15}', value):
-                raise ValueError('Please provide a valid phone number (7–15 digits).')
+            value = validate_phone_number(changes[field])
+        else:
+            value = changes[field].strip()
+            if not value:
+                raise ValueError(f'{field} cannot be empty.')
         draft[field] = value
 
     if 'services' in changes:
         services = list(dict.fromkeys(changes['services']))
         get_service_details(services)
+        if services != draft['services']:
+            # A changed service selection requires a fresh preference.
+            draft['loaner_requested'] = None
         draft['services'] = services
+
+    if 'loaner_requested' in changes:
+        preference = changes['loaner_requested']
+        if type(preference) is not bool:
+            raise ValueError('Loaner preference must be true or false.')
+        if preference and not qualifies_for_loaner(draft['services']):
+            raise ValueError('Free loaner cars require a service duration over two hours.')
+        draft['loaner_requested'] = preference
+
+    if draft['services'] and not qualifies_for_loaner(draft['services']):
+        draft['loaner_requested'] = False
 
     if changes.get('clear_slot'):
         draft['slot_id'] = None
@@ -83,4 +104,5 @@ def update_booking_details(state, **changes):
     result = {'state': deepcopy(state), 'missing_fields': missing}
     if draft['services']:
         result['service_details'] = get_service_details(draft['services'])
+        result['loaner_eligible'] = qualifies_for_loaner(draft['services'])
     return result

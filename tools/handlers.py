@@ -1,3 +1,4 @@
+from datetime import date as Date
 from rag.retriever import retrieve
 from services import availability_service
 
@@ -16,11 +17,19 @@ def check_availability(services: list[str], date=None, time=None,
 
 
 def recommend_next_available_slots(services: list[str], preferred_date=None,
-                                   preferred_time=None, time_preference=None) -> dict:
+                                   preferred_time=None, time_preference=None,
+                                   preferred_weekday=None) -> dict:
     slots = availability_service.recommend_next_available_slots(
-        services, preferred_date, preferred_time, time_preference
+        services, preferred_date, preferred_time, time_preference,
+        preferred_weekday=preferred_weekday
     )
+    if preferred_weekday is not None:
+        weekday = preferred_weekday.lower()
+        slots = [dict(s, matches_preferred_weekday=(
+            availability_service.WEEKDAYS[Date.fromisoformat(s['date']).weekday()] == weekday
+        )) for s in slots]
     return {'services': services, 'slots': slots,
+            'preferred_weekday': preferred_weekday,
             'time_preference': time_preference,
             'service_eligibility_checked': bool(services)}
 

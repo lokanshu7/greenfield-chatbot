@@ -6,6 +6,8 @@ from config import SLOTS_PATH, BOOKINGS_PATH, TIMEZONE, MAX_RECOMMENDED_SLOTS
 from services.business_rules import fits_working_hours, get_service_details
 from services.booking_service import effective_availability
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
 TIME_RANGES = {
     'morning': ('00:00', '12:00'),
     'afternoon': ('12:00', '17:00'),
@@ -61,16 +63,27 @@ def check_availability(services: list[str], date=None, time=None, time_preferenc
 
 
 def recommend_next_available_slots(services: list[str], preferred_date=None,
-                                   preferred_time=None, time_preference=None):
+                                   preferred_time=None, time_preference=None,
+                                   preferred_weekday=None):
     _validate_preferences(preferred_date, preferred_time, time_preference)
+    if preferred_weekday is not None:
+        if not isinstance(preferred_weekday, str) or preferred_weekday.lower() not in WEEKDAYS:
+            raise ValueError('Use a weekday from Monday to Sunday.')
+        preferred_weekday = preferred_weekday.lower()
     if preferred_time and not preferred_date:
         preferred_date = datetime.now(ZoneInfo(TIMEZONE)).date().isoformat()
     slots = get_available_slots(services)
     if preferred_date:
         start = (preferred_date, preferred_time or '00:00')
         slots = [s for s in slots if (s['date'], s['time']) >= start]
-    # Prefer the requested time range; fill remaining options with later slots.
-    matching = [s for s in slots if _matches_period(s, time_preference)]
-    others = [s for s in slots if not _matches_period(s, time_preference)]
-    selected = (matching + others)[:MAX_RECOMMENDED_SLOTS]
-    return sorted(selected, key=lambda s: (s['date'], s['time']))
+
+    def rank(slot):
+        weekday_matches = (preferred_weekday is None or
+                           WEEKDAYS[Date.fromisoformat(slot['date']).weekday()] == preferred_weekday)
+        return (not weekday_matches,
+                not _matches_period(slot, time_preference),
+                slot['date'], slot['time'])
+
+    # Keep the ranked order: preferred weekday first, then preferred period,
+    # then chronological order. Never invent slots to fill the limit.
+    return sorted(slots, key=rank)[:MAX_RECOMMENDED_SLOTS]
