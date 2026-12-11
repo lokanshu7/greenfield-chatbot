@@ -1,3 +1,4 @@
+import os 
 import logging
 from copy import deepcopy
 import json
@@ -42,6 +43,29 @@ def prepare_runtime_data():
             temp = BOOKINGS_PATH.with_suffix(".tmp")
             temp.write_text(json.dumps({"bookings": []}, indent=4), encoding="utf-8")
             temp.replace(BOOKINGS_PATH)
+
+        reset_marker = DATA_DIR / ".demo_reset_done"
+
+        if (
+            os.getenv("RESET_DEMO_DATA") == "true"
+            and not reset_marker.exists()
+        ):
+            shutil.copyfile(
+                BOOKINGS_PATH,
+                DATA_DIR / "bookings.example.json"
+            )
+
+            shutil.copyfile(
+                STARTER_DATA_DIR / "slots.json",
+                SLOTS_PATH
+            )
+
+            BOOKINGS_PATH.write_text(
+                json.dumps({"bookings": []}, indent=4),
+                encoding="utf-8"
+            )
+
+            reset_marker.touch()
 
 
 def prepare_vector_index():
