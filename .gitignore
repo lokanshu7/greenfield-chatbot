@@ -12,3 +12,7 @@ __pycache__/
 
 data/
 vector_index/
+
+#local development backup file 
+app_backup.py
+

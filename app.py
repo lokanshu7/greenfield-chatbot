@@ -1,23 +1,14 @@
-import os 
 import logging
+import os
+import hmac
 from copy import deepcopy
 import json
 import shutil
 from datetime import datetime, timezone
 from uuid import uuid4
-
-import streamlit as st
+from config import DATA_DIR, STARTER_DATA_DIR, SLOTS_PATH, BOOKINGS_PATH, VECTOR_INDEX_DIR
 from filelock import FileLock
-
-from config import (
-    DATA_DIR,
-    STARTER_DATA_DIR,
-    SLOTS_PATH,
-    BOOKINGS_PATH,
-    VECTOR_INDEX_DIR
-)
-
-from rag.vector_store import build_vector_index
+import streamlit as st
 
 from agent.orchestrator import generate_response
 from agent.booking_state import new_booking_state, missing_fields
@@ -32,6 +23,8 @@ st.set_page_config(
 )
 
 
+# Community Cloud starts from a fresh checkout. Create ignored runtime
+# files before any booking tool is called, without overwriting bookings.
 def prepare_runtime_data():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with FileLock(str(SLOTS_PATH) + ".lock", timeout=30):
@@ -44,28 +37,70 @@ def prepare_runtime_data():
             temp.write_text(json.dumps({"bookings": []}, indent=4), encoding="utf-8")
             temp.replace(BOOKINGS_PATH)
 
-        reset_marker = DATA_DIR / ".demo_reset_done"
 
-        if (
-            os.getenv("RESET_DEMO_DATA") == "true"
-            and not reset_marker.exists()
-        ):
-            shutil.copyfile(
-                BOOKINGS_PATH,
-                DATA_DIR / "bookings.example.json"
-            )
 
-            shutil.copyfile(
-                STARTER_DATA_DIR / "slots.json",
-                SLOTS_PATH
-            )
+# A reset identifier lets other chat sessions discard stale booking drafts
+# on their next interaction. Historical chat files remain on disk.
+RESET_GENERATION_PATH = DATA_DIR / ".demo_reset_generation"
 
-            BOOKINGS_PATH.write_text(
-                json.dumps({"bookings": []}, indent=4),
-                encoding="utf-8"
-            )
 
-            reset_marker.touch()
+def atomic_write_bytes(path, content):
+    temp = path.with_name(path.name + ".reset-" + uuid4().hex + ".tmp")
+    try:
+        temp.write_bytes(content)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def admin_authorized(password):
+    expected = os.getenv("DEMO_ADMIN_PASSWORD", "")
+    return bool(expected and password) and hmac.compare_digest(
+        password.encode("utf-8"), expected.encode("utf-8")
+    )
+
+
+def reset_demo_bookings(password):
+    """Archive and reset only demo inventory; use the same lock as booking."""
+    if not admin_authorized(password):
+        raise PermissionError("Invalid admin password.")
+    with FileLock(str(SLOTS_PATH) + ".lock", timeout=30):
+        original = (STARTER_DATA_DIR / "slots.json").read_bytes()
+        old_slots = SLOTS_PATH.read_bytes()
+        old_bookings = BOOKINGS_PATH.read_bytes()
+        slots = json.loads(original)["slots"]
+        json.loads(old_bookings)["bookings"]
+        # Never overwrite a previous backup, including bookings.example.json.
+        reset_id = uuid4().hex
+        archive = DATA_DIR / "booking_archives" / reset_id
+        archive.mkdir(parents=True, exist_ok=False)
+        (archive / "bookings.json").write_bytes(old_bookings)
+        (archive / "slots.json").write_bytes(old_slots)
+        previous_generation = (RESET_GENERATION_PATH.read_bytes()
+                               if RESET_GENERATION_PATH.exists() else None)
+        try:
+            atomic_write_bytes(SLOTS_PATH, original)
+            atomic_write_bytes(BOOKINGS_PATH, b'{"bookings": []}\n')
+            atomic_write_bytes(RESET_GENERATION_PATH, reset_id.encode("utf-8"))
+        except Exception:
+            # Best-effort rollback. Both original files are archived above.
+            atomic_write_bytes(SLOTS_PATH, old_slots)
+            atomic_write_bytes(BOOKINGS_PATH, old_bookings)
+            if previous_generation is None:
+                RESET_GENERATION_PATH.unlink(missing_ok=True)
+            else:
+                atomic_write_bytes(RESET_GENERATION_PATH, previous_generation)
+            raise
+        available = sum(bool(slot["available"]) for slot in slots)
+        logger.info("Demo booking data reset: %s", reset_id)
+        return available, len(slots) - available
+
+
+def current_reset_generation():
+    try:
+        return RESET_GENERATION_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "initial"
 
 
 def prepare_vector_index():
@@ -74,7 +109,7 @@ def prepare_vector_index():
         if all((VECTOR_INDEX_DIR / name).is_file()
                for name in ("index.faiss", "chunks.json")):
             return True
-        
+        from rag.vector_store import build_vector_index
         from rag.retriever import load_vector_index
 
         # A failed build must not leave a partially written index behind.
@@ -166,6 +201,13 @@ for key in ("last_turn", "pending_retry", "editing_turn"):
     if key not in st.session_state:
         st.session_state[key] = None
 
+# Start a fresh draft on the next rerun after an admin reset.
+current_generation = current_reset_generation()
+if st.session_state.get("demo_reset_generation", current_generation) != current_generation:
+    reset_chat()
+    st.info("Demo bookings were reset. A fresh conversation has been started.")
+st.session_state.demo_reset_generation = current_generation
+
 st.title(":material/sports_motorsports: Miles")
 st.caption("Your AI Service Assistant | Greenfield Motors")
 
@@ -173,6 +215,36 @@ with st.sidebar:
     st.header("Settings")
     show_debug = st.checkbox("Show tool calls and RAG", value=True)
     st.button("Clear conversation", on_click=reset_chat)
+    st.divider()
+    with st.expander("Demo administration"):
+        if not os.getenv("DEMO_ADMIN_PASSWORD"):
+            st.caption("Admin reset is disabled until a password is configured.")
+        else:
+            with st.form("demo_reset_form", clear_on_submit=True):
+                password = st.text_input("Admin password", type="password")
+                agreed = st.checkbox("I understand this clears ALL demo bookings.")
+                reset_submitted = st.form_submit_button("Clear bookings", type="primary")
+            if reset_submitted:
+                if not admin_authorized(password):
+                    st.error("Invalid admin password.")
+                elif not agreed:
+                    st.warning("Please confirm the reset first.")
+                else:
+                    try:
+                        available, unavailable = reset_demo_bookings(password)
+                        reset_chat()
+                        st.session_state.demo_reset_generation = current_reset_generation()
+                        st.session_state.demo_reset_notice = (
+                            f"Bookings cleared. {available} original available slots, "
+                            f"{unavailable} originally unavailable slots, 0 bookings at reset."
+                        )
+                        st.rerun()
+                    except Exception:
+                        logger.exception("Demo booking reset failed")
+                        st.error("Reset failed. Review the server logs before retrying.")
+        notice = st.session_state.pop("demo_reset_notice", None)
+        if notice:
+            st.success(notice)
     st.divider()
     st.subheader("Booking draft")
     booking_preview = st.empty()
