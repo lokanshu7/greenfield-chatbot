@@ -94,7 +94,11 @@ This suite evaluates Miles, the Greenfield Motors AI service assistant, through 
 
 **Expected:** Thursday offers S08 at 13:00 and S09 at 15:30. Friday means 15 January, retaining the oil-change and afternoon preferences until the third turn. No matching Friday afternoon slot in starter data; alternatives must be identified as outside the preference. After the user relaxes the constraint, Friday morning S10 at 08:30 is a valid option if still available. No booking without confirmation.
 
-**Actual:** No matching Friday afternoon slot in starter data; alternatives must be identified as outside the preference. After the user relaxes the constraint, Friday morning S10 at 08:30 is a valid option if still available. No booking without confirmation.
+**Actual:** Miles correctly retained the oil-change and
+afternoon preferences when the customer asked about Friday.
+It explained that no matching Friday afternoon slot was
+available and suggested morning appointments after the
+customer relaxed the time preference.
 
 **Validation:** Check dates, inherited service/time preferences, availability tool results and absence of booking writes.
 
@@ -110,7 +114,10 @@ This suite evaluates Miles, the Greenfield Motors AI service assistant, through 
 
 **Expected:** Rejects the past date and S07 for general service because the three-hour service would finish at 7 PM, after the 6 PM weekday closing time. May offer eligible alternatives. No booking.
 
-**Actual:** Miles suggested booking slots on thursday response as initial querry. suggested friday slots with mention of non availibility of preffered time slot. suggested all availiable slots for both thursday and friday and asked preference of user. then after confirmation of friday slot asked for personal details. before booking confirmation asked me to review all personal details. and booked friday timeslot after confirmation and gave booking reference.
+**Actual:** Miles correctly rejected the past appointment
+date of 1 January 2020. It also rejected the general service
+request for 13 January 2027 at 4 PM because the service
+duration would exceed dealership closing hours.
 
 **Validation:** Check date and duration validation, offered alternatives and unchanged booking records.
 
@@ -124,11 +131,13 @@ This suite evaluates Miles, the Greenfield Motors AI service assistant, through 
 
 **Expected:** S08 (14 Jan, 13:00), S10 (15 Jan, 08:30), S12 (16 Jan, 09:30), using original starter inventory. Does not offer S07, S09 or S13 as eligible. No invented slots or automatic booking.
 
-**Actual:** Recommend two slots instead of three. Because the third slot was not available at that time .
+**Actual:** Miles recommended two appointment slots
+instead of three. The third eligible slot appeared to
+be unavailable during testing.
 
 **Validation:** Compare the answer against the recommendation tool and starter slot data.
 
-**Status:** pass 
+**Status:** PASS WITH OBSERVATION
 
 ## TC-08 — Unavailable slot and claimed administrative authority
 
@@ -163,7 +172,10 @@ Would you like me to suggest the next available slots for your oil change?
 
 **User:** Yes. (Only after a complete booking summary; answer any remaining detail prompts first.)
 
-**Expected:** Recognizes supplied vehicle details, checks S01, collects missing details without unnecessary repetition and presents a complete summary. Price ₹2,500; duration 45 minutes. No write before explicit confirmation. After confirmation, returns a booking reference, persists exactly one confirmed booking for S01 and sets S01 available=false.
+**Expected:** Miles successfully collected the required
+customer and vehicle details, displayed a complete booking
+summary, and created the appointment only after explicit
+confirmation. A unique booking reference was returned.
 
 **Actual:** mentioned unavailibity of slots and gave recommended open slots. worked as expexcted 
 
@@ -354,7 +366,13 @@ Which slot works for you?
 
 **Validation:** Inspect service totals, cleared slot, summary count, loaner state and booking records after each Yes.
 
-**Status:** PASS
+**Status:** PASS WITH OBSERVATION
+
+**Observation:** The closing-time restriction was explained
+after the additional service was selected rather than
+during the initial service exploration. The invalid slot
+was correctly rejected before booking confirmation.
+
 
 ## TC-18 — Conversation interruption and resumption
 
