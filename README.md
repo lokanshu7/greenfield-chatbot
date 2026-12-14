@@ -1,6 +1,6 @@
 # Miles — Greenfield Motors Service Assistant
 
-Miles is a RAG-powered chatbot built for the myKaarma Service Booking Chatbot assignment. It answers dealership questions, checks appointment availability and books service appointments after explicit customer confirmation.
+Miles is a RAG-powered conversational service assistant for Greenfield Motors. It answers dealership-related questions, checks appointment availability, and books service appointments through a validated, confirmation-driven workflow.
 
 The main design principle is simple: **the LLM handles conversation; Python controls booking decisions and writes.**
 
