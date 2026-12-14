@@ -178,25 +178,26 @@ Assumptions: Indian mobile numbers, Asia/Kolkata time, fixed supplied slot inven
 
 ## 6. Project structure
 
-```text
-greenfield-chatbot/
+```greenfield-chatbot/
 ├── app.py                       # Streamlit UI and session management
-├── config.py                    # Environment and file paths
-├── initialize_data.py           # Create runtime data
+├── config.py                    # Environment configuration and file paths
+├── initialize_data.py           # Runtime data initialization
 ├── agent/
 │   ├── orchestrator.py          # LLM and tool execution loop
 │   ├── prompts.py               # Conversation and grounding instructions
-│   ├── booking_state.py         # Structured draft and validation
-│   ├── confirmation.py          # Summary and authorization gate
-│   └── execution_flow.py        # Observable execution flowchart
-├── rag/                         # Embeddings, indexing and retrieval
-├── tools/                       # Approved tool handlers
-├── services/                    # Business rules, availability, persistence
-├── starter_data/                # Original knowledge base and slots
-├── tests/                       # Automated tests and conversations.md
-├── .env.example
-├── requirements.txt
-└── README.md
+│   ├── booking_state.py         # Structured booking draft and validation
+│   ├── confirmation.py          # Booking summary and confirmation gate
+│   └── execution_flow.py        # Observable agent execution flowchart
+├── rag/                         # Embeddings, FAISS indexing and retrieval
+├── tools/                       # Approved function-call handlers
+├── services/                    # Business rules, availability and persistence
+├── starter_data/                # Original knowledge base and appointment slots
+├── tests/                       # Automated tests and manual conversations
+├── .devcontainer/               # Development environment configuration
+├── .env.example                 # Environment variable template
+├── .gitignore                   # Excludes secrets and generated runtime files
+├── requirements.txt             # Python dependencies
+└── README.md                    # Setup, architecture and project documentation
 ```
 
 Generated `data/` and `vector_index/` directories are ignored by Git. Runtime data includes booking records, slot flags and local chat logs.
