@@ -7,4 +7,5 @@ pydantic
 filelock
 pytest
 requests
-pytest 
+pytest
+graphviz>=0.19

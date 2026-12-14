@@ -1,5 +1,7 @@
 # Secrets: never commit
 .env*
+!.env.example
+
 
 # Python
 __pycache__/
@@ -10,9 +12,14 @@ __pycache__/
 # Mac
 .DS_Store
 
+#runtime data
 data/
 vector_index/
 
 #local development backup file 
 app_backup.py
+*_backup*.py
+
+# Temporary development scripts
+install_execution_flow.py
 
